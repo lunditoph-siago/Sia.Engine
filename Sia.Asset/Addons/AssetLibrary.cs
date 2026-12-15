@@ -67,8 +67,7 @@ public class AssetLibrary : ReactorBase<TypeUnion<AssetMetadata>>
 
     private void ReleaseDependencies(in Entity entity, ref AssetMetadata meta)
     {
-        // Persist on the entity through later Remove listeners and failed destruction.
-        // The set below only prevents recursive dependency cleanup during this attempt.
+        // Later Remove listeners can still see the asset after dependency cleanup.
         meta.IsClosing = true;
         if (!_releasing.Add(entity)) return;
         try {
@@ -98,7 +97,10 @@ public class AssetLibrary : ReactorBase<TypeUnion<AssetMetadata>>
         });
     }
 
-    protected override void OnEntityAdded(Entity entity)
+    protected override QuerySubscription Subscribe(IReactiveEntityQuery query)
+        => new(query, OnEntityAdded, OnEntityRemoved);
+
+    private void OnEntityAdded(Entity entity)
     {
         ref var metadata = ref entity.Get<AssetMetadata>();
         var assetRecord = metadata.AssetSource;
@@ -110,7 +112,7 @@ public class AssetLibrary : ReactorBase<TypeUnion<AssetMetadata>>
         }
     }
 
-    protected override void OnEntityRemoved(Entity entity)
+    private void OnEntityRemoved(Entity entity)
     {
         ref var metadata = ref entity.Get<AssetMetadata>();
         var assetRecord = metadata.AssetSource;

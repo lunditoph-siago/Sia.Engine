@@ -40,31 +40,30 @@ public sealed class GpuResourcesLifetimeTests
             });
 
     [Fact]
-    public void DisposeContinuesAfterFailureAndRetriesOnlyTheLiveResource()
+    public void DisposeReleasesEveryResourceOnceEvenWhenRemovalNotificationFails()
     {
         using var world = new World();
         var released = new List<int>(); var attempts = new List<int>();
         var first = Resource(world, 1, released); var second = Resource(world, 2, released); var third = Resource(world, 3, released);
         var owner = Owner(world, (first, 11), (second, 22), (third, 33));
-        var error = new InvalidOperationException("resource three remove"); var failed = false;
+        var error = new InvalidOperationException("resource three remove");
         OnRemove(world, id => {
             attempts.Add(id);
-            if (id == 3 && !failed) { failed = true; throw error; }
+            if (id == 3) throw error;
         });
 
         Assert.Same(error, Assert.Throws<InvalidOperationException>(owner.Dispose));
         Assert.Equal(new[] { 3, 2, 1 }, attempts);
-        Assert.Equal(new[] { 2, 1 }, released);
-        Assert.False(first.IsValid); Assert.False(second.IsValid); Assert.True(third.IsValid);
-        Assert.Equal(33ul, owner.Bytes);
+        Assert.Equal(new[] { 3, 2, 1 }, released);
+        Assert.False(first.IsValid); Assert.False(second.IsValid); Assert.False(third.IsValid);
+        Assert.Equal(0ul, owner.Bytes);
         Assert.Throws<ObjectDisposedException>(() => owner.Own(new WgpuHandle<FakeNative>(4)));
         Assert.Throws<ObjectDisposedException>(() => owner.Release(third));
 
         owner.Dispose(); owner.Dispose();
 
-        Assert.Equal(new[] { 3, 2, 1, 3 }, attempts);
-        Assert.Equal(new[] { 2, 1, 3 }, released);
-        Assert.False(third.IsValid);
+        Assert.Equal(new[] { 3, 2, 1 }, attempts);
+        Assert.Equal(new[] { 3, 2, 1 }, released);
         Assert.Equal(0ul, owner.Bytes);
         Assert.Equal(0, world.GetAddon<WgpuResources>().Count);
         Assert.Equal(0, world.Count);
@@ -78,37 +77,43 @@ public sealed class GpuResourcesLifetimeTests
         var first = Resource(world, 1, released); var second = Resource(world, 2, released); var third = Resource(world, 3, released);
         var owner = Owner(world, (first, 11), (second, 22), (third, 33));
         var firstError = new InvalidOperationException("resource three"); var secondError = new ArgumentException("resource one");
-        var failed = new HashSet<int>();
         OnRemove(world, id => {
             attempts.Add(id);
-            if (id == 3 && failed.Add(id)) throw firstError;
-            if (id == 1 && failed.Add(id)) throw secondError;
+            if (id == 3) throw firstError;
+            if (id == 1) throw secondError;
         });
 
         var error = Assert.Throws<AggregateException>(owner.Dispose);
 
         Assert.Equal(new Exception[] { firstError, secondError }, error.InnerExceptions);
         Assert.Equal(new[] { 3, 2, 1 }, attempts);
-        Assert.Equal(new[] { 2 }, released);
-        Assert.Equal(44ul, owner.Bytes);
-        Assert.True(first.IsValid); Assert.False(second.IsValid); Assert.True(third.IsValid);
-        owner.Dispose(); owner.Dispose();
-        Assert.Equal(new[] { 3, 2, 1, 3, 1 }, attempts);
-        Assert.Equal(new[] { 2, 3, 1 }, released);
+        Assert.Equal(new[] { 3, 2, 1 }, released);
         Assert.Equal(0ul, owner.Bytes);
+        Assert.False(first.IsValid); Assert.False(second.IsValid); Assert.False(third.IsValid);
+        owner.Dispose(); owner.Dispose();
+        Assert.Equal(new[] { 3, 2, 1 }, attempts);
+        Assert.Equal(new[] { 3, 2, 1 }, released);
+        Assert.Equal(0ul, owner.Bytes);
+        Assert.Equal(0, world.GetAddon<WgpuResources>().Count);
         Assert.Equal(0, world.Count);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ReleaseRetainsItsAccountingWhenRemovalFails(bool duringSend)
+    public void ReleaseClearsItsAccountingWhenRemovalNotificationFails(bool duringSend)
     {
         using var world = new World();
         var released = new List<int>();
         var resource = Resource(world, 1, released); var owner = Owner(world, (resource, 11));
-        var error = new InvalidOperationException("first attempt"); var attempts = 0;
-        OnRemove(world, _ => { if (++attempts == 1) throw error; });
+        var error = new InvalidOperationException("remove"); var attempts = 0;
+        OnRemove(world, _ => {
+            attempts++;
+            Assert.Equal(11ul, owner.Bytes);
+            Assert.True(resource.IsValid);
+            Assert.Empty(released);
+            throw error;
+        });
 
         var trigger = world.Create();
         if (duringSend) world.Dispatcher.Listen<Trigger>((Entity _, in Trigger _) => {
@@ -121,16 +126,18 @@ public sealed class GpuResourcesLifetimeTests
         }
 
         Assert.Same(error, Assert.Throws<InvalidOperationException>(Release));
-        Assert.Equal(11ul, owner.Bytes);
-        Assert.True(resource.IsValid);
-        Assert.Empty(released);
-
-        Release(); owner.Dispose(); trigger.Destroy();
-
-        Assert.Equal(2, attempts);
-        Assert.Equal(new[] { 1 }, released);
         Assert.Equal(0ul, owner.Bytes);
         Assert.False(resource.IsValid);
+        Assert.Equal(new[] { 1 }, released);
+
+        Assert.Throws<InvalidOperationException>(Release);
+        owner.Dispose(); trigger.Destroy();
+
+        Assert.Equal(1, attempts);
+        Assert.Equal(new[] { 1 }, released);
+        Assert.Equal(0ul, owner.Bytes);
+        Assert.Equal(0, world.GetAddon<WgpuResources>().Count);
+        Assert.Equal(0, world.Count);
     }
 
     [Fact]
@@ -160,9 +167,8 @@ public sealed class GpuResourcesLifetimeTests
         var first = Resource(world, 1, released); var second = Resource(world, 2, released);
         var owner = Owner(world, (first, 11), (second, 22));
         var cleanupError = new InvalidOperationException("remove"); var dispatchError = new ArgumentException("dispatch");
-        var failCleanup = true;
         OnRemove(world, id => {
-            if (id == 2 && failCleanup) { failCleanup = false; throw cleanupError; }
+            if (id == 2) throw cleanupError;
             owner.Dispose();
         });
         var trigger = world.Create();
@@ -182,13 +188,14 @@ public sealed class GpuResourcesLifetimeTests
         }
         else Assert.Same(cleanupError, Assert.Throws<InvalidOperationException>(() => world.Send(trigger, new Trigger())));
 
-        Assert.False(first.IsValid); Assert.True(second.IsValid);
-        Assert.Equal(new[] { 1 }, released);
-        Assert.Equal(22ul, owner.Bytes);
+        Assert.False(first.IsValid); Assert.False(second.IsValid);
+        Assert.Equal(new[] { 2, 1 }, released);
+        Assert.Equal(0ul, owner.Bytes);
         Assert.Equal(0, world.Dispatcher.PendingAfterSendActionCount);
         owner.Dispose(); owner.Dispose(); trigger.Destroy();
-        Assert.Equal(new[] { 1, 2 }, released);
+        Assert.Equal(new[] { 2, 1 }, released);
         Assert.Equal(0ul, owner.Bytes);
+        Assert.Equal(0, world.GetAddon<WgpuResources>().Count);
         Assert.Equal(0, world.Count);
     }
 
