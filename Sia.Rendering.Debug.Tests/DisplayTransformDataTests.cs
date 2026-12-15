@@ -29,7 +29,11 @@ public sealed class DisplayTransformDataTests
     private static DisplayTransformData Data(params DisplayTransformStage[] stages) => DisplayTransformData.Create("Linear test", "Display test", Recipe, stages);
     private static byte[] Encoded(DisplayTransformData data)
     { using var stream = new MemoryStream(); data.Write(stream); return stream.ToArray(); }
-    private static DisplayTransformData Decode(byte[] bytes) => DisplayTransformData.Read(new MemoryStream(bytes, writable: false));
+    private static DisplayTransformData Decode(byte[] bytes, ulong maximumBytes = DisplayTransformData.MaximumEncodedBytes)
+    {
+        using var stream = new MemoryStream(bytes, writable: false);
+        return DisplayTransformData.Read(stream, maximumBytes);
+    }
 
     [Fact]
     public void InputArraysListsAndLookupOrderHaveIndependentImmutableOwnership()
@@ -79,10 +83,10 @@ public sealed class DisplayTransformDataTests
             var bounded = DisplayTransformData.Create(data.InputColorSpace, data.OutputColorSpace,
                 data.SourceRecipeHash, data.Stages, maximumBytes: exact);
             Assert.Equal(bytes, Encoded(bounded));
-            Assert.Equal(bytes, Encoded(DisplayTransformData.Read(new MemoryStream(bytes), maximumBytes: exact)));
+            Assert.Equal(bytes, Encoded(Decode(bytes, exact)));
             Assert.Throws<ArgumentException>(() => DisplayTransformData.Create(data.InputColorSpace, data.OutputColorSpace,
                 data.SourceRecipeHash, data.Stages, maximumBytes: exact - 1));
-            Assert.Throws<InvalidDataException>(() => DisplayTransformData.Read(new MemoryStream(bytes), maximumBytes: exact - 1));
+            Assert.Throws<InvalidDataException>(() => Decode(bytes, exact - 1));
         }
     }
 
@@ -97,10 +101,10 @@ public sealed class DisplayTransformDataTests
         var bounded = DisplayTransformData.Create("Linear test", "Display test", Recipe, [stage, stage], maximumBytes: exact);
         Assert.Equal(2, bounded.LookupTables.Count);
         Assert.Equal(two, Encoded(bounded));
-        Assert.Equal(two, Encoded(DisplayTransformData.Read(new MemoryStream(two), maximumBytes: exact)));
+        Assert.Equal(two, Encoded(Decode(two, exact)));
         Assert.Throws<ArgumentException>(() => DisplayTransformData.Create("Linear test", "Display test", Recipe,
             [stage, stage], maximumBytes: exact - 1));
-        Assert.Throws<InvalidDataException>(() => DisplayTransformData.Read(new MemoryStream(two), maximumBytes: exact - 1));
+        Assert.Throws<InvalidDataException>(() => Decode(two, exact - 1));
         Assert.Throws<ArgumentException>(() => Data(Enumerable.Repeat(stage, DisplayTransformData.MaximumLookupTables + 1).ToArray()));
     }
 
@@ -135,7 +139,7 @@ public sealed class DisplayTransformDataTests
         Assert.Throws<InvalidDataException>(() => Decode(corrupt));
         Assert.Throws<InvalidDataException>(() => Decode(bytes[..^1]));
         Assert.Throws<InvalidDataException>(() => Decode([.. bytes, 0]));
-        Assert.Throws<InvalidDataException>(() => DisplayTransformData.Read(new MemoryStream(bytes), maximumBytes: 48));
+        Assert.Throws<InvalidDataException>(() => Decode(bytes, 48));
         var oversized = bytes.ToArray(); BinaryPrimitives.WriteUInt32LittleEndian(oversized.AsSpan(12), uint.MaxValue);
         Assert.Throws<InvalidDataException>(() => Decode(oversized));
     }

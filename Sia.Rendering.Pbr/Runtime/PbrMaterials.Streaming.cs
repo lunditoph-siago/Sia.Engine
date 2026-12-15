@@ -326,21 +326,22 @@ internal sealed partial class PbrMaterials
             }
         }
         while (_pending.Count < 2) {
-            ArrayTexture? best = null;
-            var reserved = _pending.Where(p => p.Upload is null).Aggregate(0ul, (bytes, p) => checked(bytes + AllocationBytes(p)));
+            var pending = _pending.Count == 0 ? null : _pending[0];
+            var reserved = pending is { Upload: null } ? AllocationBytes(pending) : 0;
             var available = PbrTextureStreamingPolicy.AvailableBytes(_budget, Bytes, reserved);
-            var decodedAvailable = System.Math.Max(0, _streaming.DecodedBytes - _pending.Sum(p => p.Bytes));
+            var decodedAvailable = System.Math.Max(0, _streaming.DecodedBytes - (pending?.Bytes ?? 0));
+            MipDemand? best = null;
             foreach (var array in _arrays) {
-                var demand = DescribeDemand(array);
-                if (array.Residency is null || !demand.Changed || array.RetryFrame > _clock
-                    || _pending.Any(p => ReferenceEquals(p.Array, array)))
+                if (array.Residency is null || array.RetryFrame > _clock || ReferenceEquals(pending?.Array, array)
+                    || DescribeDemand(array) is not { } demand)
                     continue;
                 var allocation = demand.Mip == array.ResidentMip ? 0 : array.TailCosts[demand.Mip];
                 if (demand.Bytes > decodedAvailable || allocation > available) continue;
-                if (best is null || CompareDemand(array, best) > 0) best = array;
+                if (best is not { } current || CompareLayer(array, demand.Layer, demand.Bytes,
+                    current.Array, current.Layer, current.Bytes) > 0) best = demand;
             }
-            if (best is null) break;
-            StartRequest(best, decodedAvailable, available);
+            if (best is not { } selected) break;
+            StartRequest(selected, decodedAvailable, available);
         }
 
         // Share this BeginFrame's allowance between already admitted ready arrays.
@@ -385,12 +386,6 @@ internal sealed partial class PbrMaterials
         if (_streaming.UploadBytesPerSecond != 0) _uploadCredit = System.Math.Max(0, _uploadCredit - _uploaded);
     }
 
-    private static int CompareDemand(ArrayTexture a, ArrayTexture b)
-    {
-        var first = DescribeDemand(a); var second = DescribeDemand(b);
-        return CompareLayer(a, first.Layer, first.Bytes, b, second.Layer, second.Bytes);
-    }
-
     private static int CompareLayer(ArrayTexture a, int aLayer, long aBytes, ArrayTexture b, int bLayer, long bBytes)
     {
         var coarser = (aLayer < 0).CompareTo(bLayer < 0);
@@ -423,9 +418,9 @@ internal sealed partial class PbrMaterials
         _planDirty = false;
     }
 
-    private void StartRequest(ArrayTexture array, long decodedAvailable, ulong allocationAvailable)
+    private void StartRequest(MipDemand demand, long decodedAvailable, ulong allocationAvailable)
     {
-        var demand = DescribeDemand(array);
+        var array = demand.Array;
         var mip = demand.Mip; var bytes = demand.Bytes;
         var mips = array.ResidentMips.ToArray();
         if (demand.Layer >= 0) {
@@ -466,9 +461,11 @@ internal sealed partial class PbrMaterials
 
     private static ulong AllocationBytes(Request request, int mip) => mip == request.Array.ResidentMip ? 0 : request.Array.TailCosts[mip];
 
-    private static (int Mip, long Bytes, bool Changed, int Layer) DescribeDemand(ArrayTexture array)
+    private readonly record struct MipDemand(ArrayTexture Array, int Mip, long Bytes, int Layer);
+
+    private static MipDemand? DescribeDemand(ArrayTexture array)
     {
-        if (array.DesiredMip > array.ResidentMip) return (array.DesiredMip, 0, true, -1);
+        if (array.DesiredMip > array.ResidentMip) return new(array, array.DesiredMip, 0, -1);
         var selected = -1;
         var bestGap = 0; double bestScore = 0;
         for (var layer = 0; layer < array.Sources.Length; layer++) {
@@ -486,10 +483,10 @@ internal sealed partial class PbrMaterials
                 selected = layer; bestGap = gap; bestScore = score;
             }
         }
-        if (selected < 0) return (array.ResidentMip, 0, false, -1);
+        if (selected < 0) return null;
         var nextMip = array.ResidentMips[selected] - 1;
         var bytes = checked((long)((array.TailCosts[nextMip] - array.TailCosts[nextMip + 1]) / (ulong)array.Sources.Length));
-        return (System.Math.Min(array.ResidentMip, nextMip), bytes, true, selected);
+        return new(array, System.Math.Min(array.ResidentMip, nextMip), bytes, selected);
     }
 
     private void UpdateMipClamps(ArrayTexture changed)

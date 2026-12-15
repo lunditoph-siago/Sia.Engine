@@ -53,7 +53,7 @@ public sealed class DisplayTransformStage
     /// <summary>Forward clamps to the minimum positive normal float32 before log; inverse raises base to the input.</summary>
     public static DisplayTransformStage Log(float @base, bool inverse = false)
     {
-        if (!float.IsFinite(@base) || @base <= 0 || @base == 1)
+        if (!float.IsFinite(@base) || @base is <= 0 or 1)
             throw new ArgumentOutOfRangeException(nameof(@base));
         return new(Operation.Log, @base: @base, inverse: inverse);
     }

@@ -30,7 +30,7 @@ internal sealed unsafe partial class PbrView
             if (_pointShadowCount >= _pointShadowCapacity)
                 throw new InvalidOperationException("Point shadow capacity is insufficient; configure MaxShadowedPointLights before creating the renderer.");
             var config = _frame.Frame.MainWorld.AcquireAddon<ShadowAtlasConfig>();
-            var shadowRange = light.Range == 0 ? config.ShadowDistance : light.Range;
+            var shadowRange = light.Range > 0 ? light.Range : config.ShadowDistance;
             if (!float.IsFinite(shadowRange) || shadowRange <= PbrPointShadow.NearPlane)
                 throw new ArgumentException("Point shadows require a finite range or ShadowDistance greater than .05.");
             PbrPointShadow.ValidateBias(config.PointShadowConstantBias, config.PointShadowSlopeBias);
@@ -61,7 +61,7 @@ internal sealed unsafe partial class PbrView
         var at = NextLight();
         var layer = -1;
         if (_casters.Contains(e) && _spotCount < (uint)_frame.Frame.MainWorld.AcquireAddon<ShadowAtlasConfig>().MaxShadowedSpotLights) {
-            var shadowRange = light.Range == 0 ? _frame.Frame.MainWorld.AcquireAddon<ShadowAtlasConfig>().ShadowDistance : light.Range;
+            var shadowRange = light.Range > 0 ? light.Range : _frame.Frame.MainWorld.AcquireAddon<ShadowAtlasConfig>().ShadowDistance;
             if (!float.IsFinite(shadowRange) || shadowRange <= .05f)
                 throw new ArgumentException("Unbounded spot shadows require a finite ShadowDistance > .05.");
             layer = 3 + (int)_spotCount++;
