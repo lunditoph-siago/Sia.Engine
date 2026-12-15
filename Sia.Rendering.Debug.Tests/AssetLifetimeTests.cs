@@ -157,6 +157,91 @@ public sealed class AssetLifetimeTests
         Assert.False(world.TryGetAsset<Record>(id, out _));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnreferPreservesAnEarlierListenerFailure(bool removeMetadata)
+    {
+        using var world = new World();
+        AssetLibrary.RegisterAsset<Asset, Record>();
+        var error = new InvalidOperationException();
+        world.Dispatcher.Listen<AssetMetadata.OnUnreferred>((Entity target, in AssetMetadata.OnUnreferred _) => {
+            if (removeMetadata) target.Remove<AssetMetadata>();
+            throw error;
+        });
+        world.AcquireAddon<AssetLibrary>();
+        var owner = Owner(world);
+        var record = new Record(1);
+        var asset = world.AcquireAsset(record, owner);
+
+        Assert.Same(error, Assert.Throws<InvalidOperationException>(() => owner.Unrefer(asset)));
+
+        Assert.False(world.TryGetAsset(record, out _));
+        Assert.Equal(removeMetadata, asset.IsValid);
+        Assert.Empty(owner.Get<AssetMetadata>().Dependents);
+    }
+
+    [Fact]
+    public void DestroyCollectsFailuresFromBothSidesOfTheReferenceGraph()
+    {
+        using var world = CreateWorld();
+        var owner = Owner(world);
+        var asset = world.AcquireAsset(new Record(1), owner);
+        var child = world.AcquireAsset(new Record(2), asset);
+        var incoming = new InvalidOperationException();
+        var outgoing = new ArgumentException();
+        world.Dispatcher.Listen<AssetMetadata.OnUnreferred>((Entity target, in AssetMetadata.OnUnreferred _) => {
+            if (target == asset) throw incoming;
+            if (target == child) throw outgoing;
+            return false;
+        });
+
+        var error = Assert.Throws<AggregateException>(asset.Destroy);
+
+        Assert.Equal(new Exception[] { incoming, outgoing }, error.InnerExceptions);
+        Assert.Empty(owner.Get<AssetMetadata>().Dependents);
+        Assert.False(asset.IsValid);
+        Assert.False(child.IsValid);
+        Assert.Equal(1, world.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FailedUnreferenceStillReleasesAllUnsharedDependencies(bool listenFirst)
+    {
+        using var world = new World();
+        AssetLibrary.RegisterAsset<Asset, Record>();
+        if (!listenFirst) world.AcquireAddon<AssetLibrary>();
+        var error = new InvalidOperationException();
+        var notifications = new List<Entity>();
+        world.Dispatcher.Listen<AssetMetadata.OnUnreferred>((Entity target, in AssetMetadata.OnUnreferred _) => {
+            notifications.Add(target);
+            if (notifications.Count == 1) throw error;
+            return false;
+        });
+        if (listenFirst) world.AcquireAddon<AssetLibrary>();
+        var owner = Owner(world);
+        var survivor = Owner(world);
+        var id = AssetId.New();
+        var first = world.AcquireAsset(id, () => new Record(1), owner);
+        var second = world.AcquireAsset(new Record(2), owner);
+        var shared = world.AcquireAsset(new Record(3), owner);
+        survivor.Refer(shared);
+
+        Assert.Same(error, Assert.Throws<InvalidOperationException>(owner.Destroy));
+
+        Assert.Equal(3, notifications.Count);
+        Assert.True(notifications.ToHashSet().SetEquals([first, second, shared]));
+        Assert.False(first.IsValid);
+        Assert.False(second.IsValid);
+        Assert.False(world.TryGetAsset<Record>(id, out _));
+        Assert.Equal(new[] { survivor }, shared.Get<AssetMetadata>().Referrers);
+        survivor.Destroy();
+        Assert.False(shared.IsValid);
+        Assert.Equal(0, world.Count);
+    }
+
     [Fact]
     public void CycleAndSelfReferenceAreRejectedWithoutChangingGraph()
     {

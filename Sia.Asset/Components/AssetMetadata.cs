@@ -69,7 +69,14 @@ public record struct AssetMetadata()
                 return;
             }
             Asset.Get<AssetMetadata>()._referrers!.Remove(target);
-            world.Send(Asset, new OnUnreferred(Asset));
+            try { world.Send(Asset, new OnUnreferred(Asset)); }
+            catch (Exception error) {
+                // An earlier listener can interrupt delivery before the library sees the removed edge.
+                if (!world.TryGetAddon<AssetLibrary>(out var library)) throw;
+                try { library.QueueAutomaticRelease(Asset); }
+                catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
+                throw;
+            }
         }
     }
 
