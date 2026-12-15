@@ -273,7 +273,7 @@ public sealed class AssetLifetimeTests
     }
 
     [Fact]
-    public void FailedRemoveNotificationKeepsAssetClosedToNewReferencesButAllowsDestroyRetry()
+    public void FailedRemoveNotificationStillClosesReferencesAndDestroysTheAsset()
     {
         using var world = CreateWorld();
         var owner = Owner(world);
@@ -282,45 +282,43 @@ public sealed class AssetLifetimeTests
         var dying = world.CreateAsset(record, AssetLife.Persistent);
         owner.Refer(dying); dying.Refer(dependent);
         var error = new InvalidOperationException("late remove callback");
-        var attempts = 0;
-        world.Dispatcher.Listen<WorldEvents.Remove>((Entity target, in WorldEvents.Remove _) => {
-            if (target == dying && ++attempts == 1) throw error;
-            return false;
-        });
-
-        Assert.Same(error, Assert.Throws<InvalidOperationException>(dying.Destroy));
-
-        Assert.True(dying.IsValid);
-        Assert.Empty(dying.Get<AssetMetadata>().Dependents);
-        Assert.Empty(dying.Get<AssetMetadata>().Referrers);
-        Assert.Empty(owner.Get<AssetMetadata>().Dependents);
-        Assert.Empty(dependent.Get<AssetMetadata>().Referrers);
-        Assert.Throws<InvalidOperationException>(() => owner.Refer(dying));
-        Assert.Throws<InvalidOperationException>(() => dying.Refer(dependent));
-
         var count = world.Count;
         var createdRecord = new Record(8);
         var acquiredRecord = new Record(9);
         var id = AssetId.New();
         var factories = 0;
-        Assert.Throws<InvalidOperationException>(() => world.CreateAsset(createdRecord, dying));
-        Assert.Throws<InvalidOperationException>(() => world.AcquireAsset(acquiredRecord, dying));
-        Assert.Throws<InvalidOperationException>(() => world.AcquireAsset(id, () => {
-            factories++;
-            return new Record(10);
-        }, dying));
-        Assert.Equal(count, world.Count);
+        var attempts = 0;
+        world.Dispatcher.Listen<WorldEvents.Remove>((Entity target, in WorldEvents.Remove _) => {
+            if (target != dying) return false;
+            attempts++;
+            Assert.True(dying.IsValid);
+            Assert.Empty(dying.Get<AssetMetadata>().Dependents);
+            Assert.Empty(dying.Get<AssetMetadata>().Referrers);
+            Assert.Empty(owner.Get<AssetMetadata>().Dependents);
+            Assert.Empty(dependent.Get<AssetMetadata>().Referrers);
+            Assert.Throws<InvalidOperationException>(() => owner.Refer(dying));
+            Assert.Throws<InvalidOperationException>(() => dying.Refer(dependent));
+            Assert.Throws<InvalidOperationException>(() => world.CreateAsset(createdRecord, dying));
+            Assert.Throws<InvalidOperationException>(() => world.AcquireAsset(acquiredRecord, dying));
+            Assert.Throws<InvalidOperationException>(() => world.AcquireAsset(id, () => {
+                factories++;
+                return new Record(10);
+            }, dying));
+            Assert.Equal(count, world.Count);
+            Assert.Empty(dying.Get<AssetMetadata>().Dependents);
+            Assert.Empty(dying.Get<AssetMetadata>().Referrers);
+            throw error;
+        });
+
+        Assert.Same(error, Assert.Throws<InvalidOperationException>(dying.Destroy));
+        Assert.False(dying.IsValid);
+        Assert.Throws<ObjectDisposedException>(dying.Destroy);
+        Assert.Equal(1, attempts);
+        Assert.Equal(count - 1, world.Count);
         Assert.Equal(0, factories);
         Assert.False(world.TryGetAsset(createdRecord, out _));
         Assert.False(world.TryGetAsset(acquiredRecord, out _));
         Assert.False(world.TryGetAsset<Record>(id, out _));
-        Assert.Empty(dying.Get<AssetMetadata>().Dependents);
-        Assert.Empty(dying.Get<AssetMetadata>().Referrers);
-
-        dying.Destroy();
-
-        Assert.Equal(2, attempts);
-        Assert.False(dying.IsValid);
         Assert.False(world.TryGetAsset(record, out _));
         Assert.Empty(owner.Get<AssetMetadata>().Dependents);
         Assert.Empty(dependent.Get<AssetMetadata>().Referrers);
@@ -329,7 +327,7 @@ public sealed class AssetLifetimeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void DestroyRetryDoesNotRemoveAReplacementAssetIndex(bool identified)
+    public void FailedReleaseNotificationLeavesTheReplacementAssetIndexIntact(bool identified)
     {
         using var world = CreateWorld();
         var originalRecord = new Record(7);
@@ -340,16 +338,19 @@ public sealed class AssetLifetimeTests
             : world.AcquireAsset(originalRecord);
         var error = new InvalidOperationException("host release callback after library removal");
         var attempts = 0;
-        // QuerySubscription has already attached AssetLibrary.OnEntityRemoved to
-        // this host. This later callback fails after the index removal but before
-        // ordinary World release invalidates the entity's storage.
         ((IReactiveEntityHost)original.Host).OnEntityReleased += entity => {
-            if (entity == original && ++attempts == 1) throw error;
+            if (entity != original) return;
+            attempts++;
+            Assert.True(entity.IsValid);
+            Assert.False(world.TryGetAsset(originalRecord, out _));
+            if (identified) Assert.False(world.TryGetAsset<Record>(id, out _));
+            throw error;
         };
 
         Assert.Same(error, Assert.Throws<InvalidOperationException>(original.Destroy));
 
-        Assert.True(original.IsValid);
+        Assert.False(original.IsValid);
+        Assert.Equal(0, world.Count);
         Assert.False(world.TryGetAsset(originalRecord, out _));
         if (identified) Assert.False(world.TryGetAsset<Record>(id, out _));
         var replacement = identified
@@ -363,9 +364,9 @@ public sealed class AssetLifetimeTests
             Assert.Equal(replacement, indexedId);
         }
 
-        original.Destroy();
+        Assert.Throws<ObjectDisposedException>(original.Destroy);
 
-        Assert.Equal(2, attempts);
+        Assert.Equal(1, attempts);
         Assert.False(original.IsValid);
         Assert.True(replacement.IsValid);
         Assert.True(world.TryGetAsset(replacementRecord, out indexedRecord));
