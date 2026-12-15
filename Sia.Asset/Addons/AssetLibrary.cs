@@ -2,6 +2,7 @@ namespace Sia.Asset;
 
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 
 using Sia.Reactors;
 
@@ -70,30 +71,41 @@ public class AssetLibrary : ReactorBase<TypeUnion<AssetMetadata>>
         // Later Remove listeners can still see the asset after dependency cleanup.
         meta.IsClosing = true;
         if (!_releasing.Add(entity)) return;
+        List<Exception>? errors = null;
         try {
+            var dependents = meta.Dependents;
             foreach (var referrer in meta.Referrers.ToArray()) {
-                if (referrer.IsValid) referrer.Unrefer(entity);
+                if (referrer.IsValid) Unrefer(referrer, entity);
             }
-            foreach (var referred in meta.Dependents.ToArray()) {
-                if (referred.IsValid) entity.Unrefer(referred);
+            foreach (var dependent in dependents.ToArray()) {
+                if (dependent.IsValid) Unrefer(entity, dependent);
             }
         }
         finally { _releasing.Remove(entity); }
+        if (errors is { Count: 1 }) ExceptionDispatchInfo.Capture(errors[0]).Throw();
+        if (errors is { Count: > 1 }) throw new AggregateException(errors);
+
+        void Unrefer(Entity owner, Entity asset)
+        {
+            try { owner.Unrefer(asset); }
+            catch (Exception error) { (errors ??= []).Add(error); }
+        }
     }
 
-    private void QueueAutomaticRelease(Entity entity)
+    private bool CanReleaseAutomatically(Entity entity)
     {
-        if (!_initialized || _releasing.Contains(entity) || !entity.IsValid
-            || entity.Get<AssetMetadata>().IsClosing
-            || entity.Get<AssetMetadata>().AssetLife != AssetLife.Automatic
-            || entity.Get<AssetMetadata>().Referrers.Count != 0
-            || !_pendingReleases.Add(entity)) return;
+        if (!_initialized || !entity.IsValid || _releasing.Contains(entity)) return false;
+        ref var meta = ref entity.GetOrNullRef<AssetMetadata>();
+        return !Unsafe.IsNullRef(ref meta) && !meta.IsClosing
+            && meta.AssetLife == AssetLife.Automatic && meta.Referrers.Count == 0;
+    }
+
+    internal void QueueAutomaticRelease(Entity entity)
+    {
+        if (!CanReleaseAutomatically(entity) || !_pendingReleases.Add(entity)) return;
         World.Dispatcher.RunAfterSend(() => {
             _pendingReleases.Remove(entity);
-            if (!_initialized || !entity.IsValid || _releasing.Contains(entity)) return;
-            ref var current = ref entity.Get<AssetMetadata>();
-            if (!current.IsClosing && current.AssetLife == AssetLife.Automatic && current.Referrers.Count == 0)
-                entity.Destroy();
+            if (CanReleaseAutomatically(entity)) entity.Destroy();
         });
     }
 
