@@ -31,13 +31,12 @@ public sealed class MeshRegistry : ReactorBase<TypeUnion<MeshRasterAsset, AssetM
         }
     }
 
-    protected override void OnEntityAdded(Entity entity) { }
-
-    protected override void OnEntityRemoved(Entity entity)
-    {
-        if (!_handles.Remove(entity, out var handle)) return;
-        _assets.Remove(handle);
-    }
+    protected override QuerySubscription Subscribe(IReactiveEntityQuery query)
+        => new(query, static _ => { }, entity => {
+            if (_handles.Remove(entity, out var handle)) {
+                _assets.Remove(handle);
+            }
+        });
 
     public MeshHandle Register(AssetRefer<MeshRasterRecord> reference)
     {
