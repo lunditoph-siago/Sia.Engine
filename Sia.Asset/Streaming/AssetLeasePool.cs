@@ -14,9 +14,8 @@ public sealed class AssetLeasePool<TKey, TValue> : IAsyncDisposable
     private readonly Lock _gate = new();
     private readonly Func<TKey, CancellationToken, Task<TValue>> _prepare;
     private readonly Dictionary<TKey, Entry> _entries = [];
-    private readonly HashSet<Entry> _owned = [];
     private TaskCompletionSource? _close;
-    private Exception? _cleanupError;
+    private List<Exception>? _cleanupErrors;
 
     public AssetLeasePool(Func<TKey, CancellationToken, Task<TValue>> prepare)
     {
@@ -38,7 +37,6 @@ public sealed class AssetLeasePool<TKey, TValue> : IAsyncDisposable
                 if (start) {
                     entry = new(key);
                     _entries.Add(key, entry);
-                    _owned.Add(entry);
                 }
                 if (!start && (entry.References == 0 || entry.Ready.Task.IsFaulted || entry.Ready.Task.IsCanceled))
                     retired = entry.Drained.Task;
@@ -48,7 +46,7 @@ public sealed class AssetLeasePool<TKey, TValue> : IAsyncDisposable
                 await retired.WaitAsync(cancellationToken);
                 continue;
             }
-            if (start) _ = PrepareAsync(entry);
+            if (start) _ = PublishAsync(entry);
             try {
                 var value = await entry.Ready.Task.WaitAsync(cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
@@ -70,23 +68,23 @@ public sealed class AssetLeasePool<TKey, TValue> : IAsyncDisposable
         lock (_gate) {
             if (_close is { } existing) return new(existing.Task);
             _close = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            foreach (var entry in _owned) CancelPreparation(entry);
+            foreach (var entry in _entries.Values) CancelPreparation(entry);
             CompleteCloseIfDrained();
             return new(_close.Task);
         }
     }
 
-    private async Task PrepareAsync(Entry entry)
+    private async Task PublishAsync(Entry entry)
     {
-        try {
-            var token = entry.Stop.Token;
+        var preparation = PrepareAsync(entry.Key, entry.Stop.Token);
+        await ((Task)preparation).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        entry.Ready.SetFromTask(preparation);
+
+        async Task<TValue> PrepareAsync(TKey key, CancellationToken token)
+        {
             token.ThrowIfCancellationRequested();
-            var value = await _prepare(entry.Key, token);
-            entry.Ready.SetResult(value ?? throw new InvalidOperationException("Asset preparation returned no value."));
-        }
-        catch (Exception error) {
-            if (error is OperationCanceledException cancelled) entry.Ready.SetCanceled(cancelled.CancellationToken);
-            else entry.Ready.SetException(error);
+            return await _prepare(key, token).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("Asset preparation returned no value.");
         }
     }
 
@@ -105,37 +103,34 @@ public sealed class AssetLeasePool<TKey, TValue> : IAsyncDisposable
     private static Task CancelPreparation(Entry entry)
         => entry.Cancellation ?? (entry.Ready.Task.IsCompleted ? Task.CompletedTask : entry.Cancellation = entry.Stop.CancelAsync());
 
+    private static async Task ReleaseValueAsync(Task<TValue> ready, Task cancellation)
+    {
+        await ((Task)ready).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await cancellation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (ready.IsCompletedSuccessfully) await ready.Result.DisposeAsync().ConfigureAwait(false);
+    }
+
     private async Task DrainAsync(Entry entry, Task cancellation)
     {
-        Exception? failure = null;
-        TValue? value = null;
-        try { value = await entry.Ready.Task.ConfigureAwait(false); }
-        catch (Exception) { /* Preparation failure is reported to its waiters. */ }
-        try { await cancellation.ConfigureAwait(false); }
-        catch (Exception error) { failure = error; }
-        try { if (value is not null) await value.DisposeAsync().ConfigureAwait(false); }
-        catch (Exception error) { failure = failure is null ? error : new AggregateException(failure, error); }
+        var release = ReleaseValueAsync(entry.Ready.Task, cancellation);
+        await release.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Exception? failure = release.IsCanceled ? new TaskCanceledException(release) : release.Exception?.InnerException;
+        if (cancellation.Exception?.InnerException is { } error)
+            failure = failure is null ? error : new AggregateException(error, failure);
         lock (_gate) {
-            RemoveIndex(entry);
-            _owned.Remove(entry);
+            _entries.Remove(entry.Key);
             entry.Stop.Dispose();
-            _cleanupError ??= failure;
+            if (failure is not null) (_cleanupErrors ??= []).Add(failure);
             entry.Drained.SetResult(failure);
             CompleteCloseIfDrained();
         }
     }
 
-    private void RemoveIndex(Entry entry)
-    {
-        if (_entries.TryGetValue(entry.Key, out var indexed) && ReferenceEquals(entry, indexed))
-            _entries.Remove(entry.Key);
-    }
-
     private void CompleteCloseIfDrained()
     {
-        if (_close is not { } close || _owned.Count != 0) return;
-        if (_cleanupError is { } error) close.SetException(error);
-        else close.SetResult();
+        if (_close is not { } close || _entries.Count != 0) return;
+        if (_cleanupErrors is not { } errors) close.SetResult();
+        else close.SetException(errors.Count == 1 ? errors[0] : new AggregateException(errors));
     }
 
     internal sealed class Entry(TKey key)
