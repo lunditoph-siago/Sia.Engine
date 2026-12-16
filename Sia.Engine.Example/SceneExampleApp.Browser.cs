@@ -123,7 +123,10 @@ internal sealed partial class SceneExampleApp
         // Never await a deputy import inside the UI frame callback. Keep the
         // latest status while an earlier update is still in flight.
         _browserPublish = Program.BrowserOwner.RunImportsAsync(() => {
-            if (inspection is { } state) { PublishFrame(state.Distance, (state.Touring ? 1 : 0) | (state.Triangles ? 2 : 0), state.Description); }
+            if (inspection is { } state) {
+                var flags = (state.Touring ? 1 : 0) | (state.Triangles ? 2 : 0) | (_authoredCamera is null ? 0 : 4);
+                PublishFrame(state.Distance, flags, state.Description);
+            }
         });
     }
 

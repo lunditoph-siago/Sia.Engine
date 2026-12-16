@@ -1,4 +1,5 @@
 using Sia.Engine.Rendering;
+using Sia.Engine.Rendering.Pbr;
 
 namespace Sia.Engine.Example;
 
@@ -9,14 +10,31 @@ internal sealed record SceneOptions
     internal string? ContentDirectory { get; private init; }
     internal float ExposureCompensation { get; private init; }
     internal bool AutoExposure { get; private init; }
-    internal Guid? Camera { get; private init; }
+    private Guid? CameraOverride { get; init; }
+    internal PbrSceneCamera? AuthoredCamera { get; private init; }
+    internal string? BakedProbes { get; private init; }
+    internal float? DirectionalFarCascadeDistance { get; private init; }
 
     private SceneOptions() { }
+
+    internal SceneOptions WithSceneDefaults(PbrSceneCatalog catalog, PbrSceneData scene)
+    {
+        PbrSceneCamera? camera = catalog.Camera is { } primary ? scene.GetCamera(primary) : null;
+        if (catalog.LightingCamera is { } scoped && scoped != catalog.Camera) scene.GetCamera(scoped);
+        if (CameraOverride is { } selected) camera = scene.GetCamera(selected);
+        var useLighting = catalog.LightingCamera is null || camera?.Id == catalog.LightingCamera;
+        var staticGi = !PbrRendererSettings.ForQuality(Quality).DynamicSceneGi;
+        return this with {
+            AuthoredCamera = camera,
+            BakedProbes = useLighting && staticGi ? catalog.BakedProbes : null,
+            DirectionalFarCascadeDistance = useLighting ? catalog.DirectionalFarCascadeDistance : null
+        };
+    }
 
     internal static SceneOptions Parse(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
-        var pipeline = ScenePipeline.Bunny;
+        var pipeline = ScenePipeline.Pbr;
         RenderQuality? quality = null;
         float? exposure = null;
         var autoExposure = false;
@@ -35,7 +53,7 @@ internal sealed record SceneOptions
             switch (option) {
                 case "--pipeline":
                     pipeline = value switch {
-                        "bunny" => ScenePipeline.Bunny,
+                        "pbr" => ScenePipeline.Pbr,
                         "unlit" => ScenePipeline.Unlit,
                         _ => throw new ArgumentException("Unsupported scene pipeline.")
                     };
@@ -69,7 +87,7 @@ internal sealed record SceneOptions
         }
         if (pipeline == ScenePipeline.Unlit && (quality is not null || contentDirectory is not null || exposure is not null || autoExposure || camera is not null))
             throw new ArgumentException("Unlit does not use PBR scene or lighting options.");
-        return new() { Pipeline = pipeline, Quality = quality ?? (pipeline == ScenePipeline.Bunny ? RenderQuality.High : RenderQuality.Low),
-            ContentDirectory = contentDirectory, ExposureCompensation = exposure ?? 0, AutoExposure = autoExposure, Camera = camera };
+        return new() { Pipeline = pipeline, Quality = quality ?? (pipeline == ScenePipeline.Pbr ? RenderQuality.Medium : RenderQuality.Low),
+            ContentDirectory = contentDirectory, ExposureCompensation = exposure ?? 0, AutoExposure = autoExposure, CameraOverride = camera };
     }
 }

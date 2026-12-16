@@ -2,7 +2,7 @@
   <PropertyGroup>
     <_ExamplePathPrefix Condition="'$(OS)' == 'Windows_NT'">\\?\</_ExamplePathPrefix>
     <_ExampleContentRoot Condition="'$(ExampleContentDirectory)' != ''">$(_ExamplePathPrefix)$([System.IO.Path]::GetFullPath('$(ExampleContentDirectory)', '$(MSBuildProjectDirectory)'))</_ExampleContentRoot>
-    <_ExampleContentCatalog Condition="'$(ExampleContentDirectory)' != ''">$([System.IO.Path]::Combine('$(_ExampleContentRoot)', 'default-scenes.json'))</_ExampleContentCatalog>
+    <_ExampleContentCatalog Condition="'$(ExampleContentDirectory)' != ''">$([System.IO.Path]::Combine('$(_ExampleContentRoot)', 'catalog.json'))</_ExampleContentCatalog>
     <_ExampleContentPayloads Condition="'$(ExampleContentDirectory)' != ''">$([System.IO.Path]::Combine('$(_ExampleContentRoot)', 'Content'))</_ExampleContentPayloads>
   </PropertyGroup>
   <Target Name="CollectExampleContent" Condition="'$(ExampleContentDirectory)' != ''">
@@ -11,6 +11,7 @@
     <ItemGroup>
       <_ExampleContent Include="$([System.IO.Directory]::GetFiles('$(_ExampleContentPayloads)', '*.siaasset', System.IO.SearchOption.AllDirectories))" Condition="Exists('$(_ExampleContentPayloads)')" />
       <_ExampleContent Include="$([System.IO.Directory]::GetFiles('$(_ExampleContentPayloads)', '*.siascene', System.IO.SearchOption.AllDirectories))" Condition="Exists('$(_ExampleContentPayloads)')" />
+      <_ExampleContent Include="$([System.IO.Directory]::GetFiles('$(_ExampleContentPayloads)', '*.siaprobe', System.IO.SearchOption.AllDirectories))" Condition="Exists('$(_ExampleContentPayloads)')" />
       <_ExampleContent Include="$([System.IO.Directory]::GetFiles('$(_ExampleContentPayloads)', '*.chunk', System.IO.SearchOption.AllDirectories))" Condition="Exists('$(_ExampleContentPayloads)')" />
       <_ExampleContent Include="$([System.IO.Directory]::GetFiles('$(_ExampleContentPayloads)', '*.siapack', System.IO.SearchOption.AllDirectories))" Condition="Exists('$(_ExampleContentPayloads)')" />
       <_ExampleContent>

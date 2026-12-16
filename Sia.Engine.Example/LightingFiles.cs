@@ -19,17 +19,7 @@ internal static partial class LightingFiles
         ArgumentNullException.ThrowIfNull(world);
         var authored = scene is { HasAuthoredLights: true };
         var lights = authored ? scene!.Lights : default;
-        var directionals = 0; var locals = 0; var shadowedPoints = 0;
-        foreach (var light in lights) {
-            if (light.Kind == PbrSceneLightKind.Point && light.CastShadows)
-                shadowedPoints++;
-            if (light.Kind == PbrSceneLightKind.Directional) directionals++;
-            else if (math.any(light.Color * light.Intensity != 0)) locals++;
-        }
-        if (directionals > 4 || locals > 256)
-            throw new ArgumentException("Authored scene exceeds four directional or 256 active local lights.");
-        if (shadowedPoints > 4)
-            throw new ArgumentException("Authored scene exceeds four shadowed point lights.");
+        var shadowedPoints = PbrSceneCatalog.RequiredPointShadowCapacity(lights);
         var environment = sky ?? new ProceduralSky { Intensity = authored ? 0 : .75f };
         var entities = new Entity[authored ? lights.Length : 4]; var count = 0;
         try {
@@ -58,7 +48,7 @@ internal static partial class LightingFiles
             }
             // Capacity is fixed before any PBR view is created; no unused cube
             // layers are allocated for the existing non-point-shadow scenes.
-            world.AcquireAddon<ShadowAtlasConfig>().MaxShadowedPointLights = authored ? shadowedPoints : 0;
+            world.AcquireAddon<ShadowAtlasConfig>().MaxShadowedPointLights = shadowedPoints;
             world.AcquireAddon<EnvironmentLighting>().Sky = environment;
             return entities;
         }
@@ -79,63 +69,39 @@ internal static partial class LightingFiles
     {
         internal AssetContent<IblEnvironmentRecord>? EnvironmentContent { get; init; }
         internal DisplayTransformRecord? DisplayTransform { get; init; }
+        internal DiffuseProbeRecord? BakedProbes { get; init; }
     }
 
     internal static async Task<Prepared> PrepareAsync(string? environment, HttpClient http,
-        CancellationToken cancellationToken = default, string? displayTransform = null)
+        CancellationToken cancellationToken = default, string? displayTransform = null, string? bakedProbes = null)
     {
         ArgumentNullException.ThrowIfNull(http); cancellationToken.ThrowIfCancellationRequested();
-        var preparedEnvironment = environment is null ? null
-            : await ReadEnvironmentAsync(environment, http, cancellationToken);
-        var preparedDisplay = displayTransform is null ? null
-            : await ReadDisplayTransformAsync(displayTransform, http, cancellationToken);
+        var sky = await ReadAsync<IblEnvironmentRecord>(environment, http,
+            IblEnvironmentAsset.EncodedBytes, cancellationToken, exact: true);
+        var display = await ReadAsync<DisplayTransformRecord>(displayTransform, http,
+            checked((int)DisplayTransformData.MaximumEncodedBytes), cancellationToken);
+        var probes = await ReadAsync<DiffuseProbeRecord>(bakedProbes, http,
+            DiffuseProbeAsset.MaximumEncodedBytes, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return new(preparedEnvironment) { DisplayTransform = preparedDisplay };
+        return new(sky) { DisplayTransform = display, BakedProbes = probes };
     }
 
-    private static async Task<DisplayTransformRecord> ReadDisplayTransformAsync(string path, HttpClient http,
-        CancellationToken cancellationToken)
+    private static async Task<T?> ReadAsync<T>(string? path, HttpClient http, int size,
+        CancellationToken cancellationToken, bool exact = false)
+        where T : class, ILoadable<T>
     {
+        if (path is null) return null;
         using var input = await AssetInput.OpenAsync(path, http, cancellationToken);
-        var bytes = await AssetInput.ReadBoundedAsync(input, checked((int)DisplayTransformData.MaximumEncodedBytes), cancellationToken);
+        ReadOnlyMemory<byte> bytes = exact
+            ? await AssetInput.ReadExactAsync(input, size, cancellationToken)
+            : await AssetInput.ReadBoundedAsync(input, size, cancellationToken);
         if (!MemoryMarshal.TryGetArray(bytes, out var segment))
             throw new InvalidOperationException("Asset input must return an array-backed payload.");
-        DisplayTransformRecord Decode(CancellationToken token) {
-            token.ThrowIfCancellationRequested(); cancellationToken.ThrowIfCancellationRequested();
-            using var payload = new MemoryStream(segment.Array!, segment.Offset, segment.Count, writable: false);
-            return DisplayTransformRecord.Load(payload, path);
-        }
-#if BROWSER
-        return await Program.BrowserOwner.RunCpuAsync(Decode, cancellationToken);
-#else
-        return Decode(cancellationToken);
-#endif
-    }
-
-    internal static Entity AcquireDisplayTransform(World world, Prepared prepared, Entity owner)
-    {
-        ArgumentNullException.ThrowIfNull(world); ArgumentNullException.ThrowIfNull(prepared);
-        if (!owner.IsValid || !ReferenceEquals(owner.Host.World, world)
-            || Unsafe.IsNullRef(ref owner.GetOrNullRef<AssetMetadata>()))
-            throw new ArgumentException("Display owner must be an asset entity in the target World.", nameof(owner));
-        _ = world.GetAddon<AssetLibrary>();
-        AssetLibrary.RegisterAsset<DisplayTransformResource, DisplayTransformRecord>();
-        return prepared.DisplayTransform is { } display ? world.AcquireAsset(display, owner) : default;
-    }
-
-    private static async Task<IblEnvironmentRecord> ReadEnvironmentAsync(string path, HttpClient http,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        using var input = await AssetInput.OpenAsync(path, http, cancellationToken);
-        ReadOnlyMemory<byte> bytes = await AssetInput.ReadExactAsync(input, IblEnvironmentAsset.EncodedBytes, cancellationToken);
-        if (!MemoryMarshal.TryGetArray(bytes, out var segment))
-            throw new InvalidOperationException("Asset input must return an array-backed payload.");
-        IblEnvironmentRecord Decode(CancellationToken token)
+        T Decode(CancellationToken token)
         {
             token.ThrowIfCancellationRequested(); cancellationToken.ThrowIfCancellationRequested();
             using var payload = new MemoryStream(segment.Array!, segment.Offset, segment.Count, writable: false);
-            return IblEnvironmentRecord.Load(payload, path);
+            return T.Load(payload, path);
         }
 #if BROWSER
         return await Program.BrowserOwner.RunCpuAsync(Decode, cancellationToken);
@@ -144,15 +110,38 @@ internal static partial class LightingFiles
 #endif
     }
 
-    // Synchronous owner-context operation. The caller retains this root until renderers are disposed
-    // and destroys it on partial initialization failure. Shared assets keep their existing lifetimes.
-    internal static Entity Acquire(World world, Prepared prepared, Entity owner)
+    private static void RequireOwner(World world, Prepared prepared, Entity owner)
     {
         ArgumentNullException.ThrowIfNull(world); ArgumentNullException.ThrowIfNull(prepared);
         if (!owner.IsValid || !ReferenceEquals(owner.Host.World, world)
             || Unsafe.IsNullRef(ref owner.GetOrNullRef<AssetMetadata>()))
             throw new ArgumentException("Lighting owner must be an asset entity in the target World.", nameof(owner));
         _ = world.GetAddon<AssetLibrary>();
+    }
+
+    internal static Entity AcquireDisplayTransform(World world, Prepared prepared, Entity owner)
+    {
+        RequireOwner(world, prepared, owner);
+        AssetLibrary.RegisterAsset<DisplayTransformResource, DisplayTransformRecord>();
+        return prepared.DisplayTransform is { } display ? world.AcquireAsset(display, owner) : default;
+    }
+
+    internal static Entity AcquireBakedProbes(World world, Prepared prepared, Entity owner,
+        ReadOnlySpan<byte> transportIdentity)
+    {
+        RequireOwner(world, prepared, owner);
+        if (prepared.BakedProbes is not { } probes) return default;
+        if (!probes.Data.SceneIdentity.Span.SequenceEqual(transportIdentity))
+            throw new InvalidAssetException("Baked probes belong to different scene geometry/materials.");
+        AssetLibrary.RegisterAsset<DiffuseProbeResource, DiffuseProbeRecord>();
+        return world.AcquireAsset(probes, owner);
+    }
+
+    // Synchronous owner-context operation. The caller retains this root until renderers are disposed
+    // and destroys it on partial initialization failure. Shared assets keep their existing lifetimes.
+    internal static Entity Acquire(World world, Prepared prepared, Entity owner)
+    {
+        RequireOwner(world, prepared, owner);
         AssetLibrary.RegisterAsset<IblEnvironmentResource, IblEnvironmentRecord>();
         Entity environment = default;
         if (prepared.EnvironmentContent is { } content) {

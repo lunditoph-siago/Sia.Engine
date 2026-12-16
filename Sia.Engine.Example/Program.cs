@@ -11,8 +11,8 @@ public static partial class Program
             BrowserOwner = await BrowserThread.StartAsync();
 #endif
             using var streamHttp = new HttpClient();
-            ExampleContent.Entry? content = null;
-            if (pipeline == ScenePipeline.Bunny) {
+            Rendering.Pbr.PbrSceneCatalog? content = null;
+            if (pipeline == ScenePipeline.Pbr) {
 #if BROWSER
                 var directory = options.ContentDirectory ?? throw new ArgumentException("The browser entry point must supply its content directory.");
 #else
@@ -33,7 +33,9 @@ public static partial class Program
             PbrSceneFiles.Prepared? references = (PbrSceneFiles.Prepared?)mixed ?? raster;
             mixed = null;
             raster = null;
-            var lighting = await LightingFiles.PrepareAsync(content?.Environment, streamHttp, displayTransform: content?.DisplayTransform);
+            if (content is not null) options = options.WithSceneDefaults(content, references!.Scene.Data);
+            var lighting = await LightingFiles.PrepareAsync(content?.Environment, streamHttp,
+                displayTransform: content?.DisplayTransform, bakedProbes: options.BakedProbes);
             var capturePaths = content?.ReflectionCaptures ?? [];
             var captures = new ReflectionCaptureFiles.Prepared[capturePaths.Length];
             for (var at = 0; at < captures.Length; at++) {

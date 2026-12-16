@@ -1,12 +1,12 @@
 const scenes = {
-  bunny: { title: 'Stanford Bunny' },
+  pbr: { title: 'PBR scene' },
   unlit: { title: 'Unlit' },
 };
 
 export function readSceneOptions(pageUrl) {
   const parameters = new URL(pageUrl).searchParams;
-  const pipeline = parameters.get('pipeline') ?? 'bunny';
-  if (!Object.hasOwn(scenes, pipeline)) throw new Error('Expected pipeline bunny|unlit.');
+  const pipeline = parameters.get('pipeline') ?? 'pbr';
+  if (!Object.hasOwn(scenes, pipeline)) throw new Error('Expected pipeline pbr|unlit.');
   const scene = scenes[pipeline];
   for (const name of parameters.keys()) {
     if (!['pipeline', 'quality', 'content-directory', 'exposure-compensation', 'auto-exposure', 'camera'].includes(name))
@@ -14,7 +14,7 @@ export function readSceneOptions(pageUrl) {
     if (parameters.getAll(name).length !== 1) throw new Error(`Duplicate scene option: ${name}.`);
     if (pipeline === 'unlit' && name !== 'pipeline') throw new Error('Unlit does not use PBR scene or lighting options.');
   }
-  const quality = pipeline === 'bunny' ? parameters.get('quality') ?? 'high' : null;
+  const quality = pipeline === 'pbr' ? parameters.get('quality') ?? 'medium' : null;
   if (quality !== null && !['high', 'medium', 'low'].includes(quality)) throw new Error('Expected quality high|medium|low.');
   const args = ['--pipeline', pipeline];
   if (quality) args.push('--quality', quality);

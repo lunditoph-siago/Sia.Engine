@@ -12,6 +12,8 @@ public sealed class ShadowAtlasConfig : IAddon
     public float CascadeSplitLambda { get; set; } = 0.5f;
     public float CascadeShadowPullback { get; set; } = 2.0f;
     public float ShadowDistance { get; set; } = 40.0f;
+    /// <summary>Optional positive distance extending only the last directional cascade, capped by the camera far plane.</summary>
+    public float? DirectionalFarCascadeDistance { get; set; }
     public int MaxShadowedSpotLights { get; set; } = 4;
     /// <summary>Point cube capacity, 0..4, fixed when a PBR view is created. Each light owns six cached layers.</summary>
     public int MaxShadowedPointLights { get; set; }

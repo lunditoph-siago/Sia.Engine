@@ -42,14 +42,12 @@ internal sealed unsafe partial class SceneExampleApp : IDisposable
         _options = options;
         _pipeline = options.Pipeline;
         _referenceScene = references;
-        _authoredCamera = SelectAuthoredCamera(options.Camera, references?.Scene.Data);
+        _authoredCamera = options.AuthoredCamera;
         _preparedLighting = lighting;
         _preparedLightmaps = lightmaps;
         _preparedCaptures = captures;
-        _bunnyDebugMode = _pipeline == ScenePipeline.Bunny
-            ? VisibilityDebugMode.Triangles : VisibilityDebugMode.Shaded;
-        _bunnyDistance = 0;
-        _bunnyTour = _pipeline == ScenePipeline.Bunny && _authoredCamera is null;
+        _inspectionDistance = 0;
+        _inspectionTour = _pipeline == ScenePipeline.Pbr && _authoredCamera is null;
     }
 
 #if !BROWSER
@@ -198,7 +196,7 @@ internal sealed unsafe partial class SceneExampleApp : IDisposable
         required.MaxStorageBufferBindingSize = System.Math.Min(supported.MaxStorageBufferBindingSize, 256ul * 1024 * 1024);
         required.MaxBufferSize = System.Math.Min(supported.MaxBufferSize, 256ul * 1024 * 1024);
         var preset = PbrRendererSettings.ForQuality(_options.Quality);
-        var probes = preset.DynamicSceneGi;
+        var probes = preset.DynamicSceneGi || _preparedLighting?.BakedProbes is not null;
         var textures = 10u + (probes ? 1u : 0u) + (_preparedLightmaps is not null ? 3u : 0u) + (_preparedCaptures is { Length: > 0 } ? 1u : 0u);
         if (supported.MaxSampledTexturesPerShaderStage < textures || supported.MaxVertexBuffers < 4 || supported.MaxVertexAttributes < 4)
             throw new NotSupportedException("The selected PBR lighting requires more sampled textures or vertex attributes than this adapter provides.");

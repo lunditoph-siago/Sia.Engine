@@ -78,15 +78,14 @@ internal sealed unsafe partial class PbrView
             var radiance = LightRadiance(light);
             directionalData[(i * 2) + 1] = new(radiance, 0);
             directionalRadianceBound += math.cmax(math.abs(radiance));
-            if (_data.Counts.z != uint.MaxValue || !_casters.Contains(e) || shadowConfig.CascadeCount == 0) continue;
+            if (_data.Counts.z != uint.MaxValue || !_casters.Contains(e) || shadowConfig.CascadeCount == 0
+                || math.all(radiance == 0)) continue;
             PbrDirectionalShadow.ValidateBias(shadowConfig.DirectionalShadowConstantBias, shadowConfig.DirectionalShadowSlopeBias);
             directionalData[i * 2].w = shadowConfig.DirectionalShadowConstantBias;
             _data.Counts.z = (uint)i;
             _data.Shadow.x = (uint)shadowConfig.CascadeCount;
-            var far = System.Math.Min(parameters.Far, shadowConfig.ShadowDistance);
-            if (far <= parameters.Near) throw new ArgumentException("Shadow distance must exceed camera near plane.");
-            var splits = CascadeSplitting.ComputeSplitDistances(parameters.Near, far, shadowConfig.CascadeCount, shadowConfig.CascadeSplitLambda);
-            _data.Splits = new(splits.Length > 1 ? splits[1] : far, splits.Length > 2 ? splits[2] : far, far, shadowConfig.DirectionalShadowSlopeBias);
+            var splits = PbrDirectionalShadow.SplitDistances(shadowConfig, parameters.Near, parameters.Far);
+            _data.Splits = new(splits[1], splits.Length > 2 ? splits[2] : splits[^1], splits[^1], shadowConfig.DirectionalShadowSlopeBias);
             var transform = frame.Camera.Get<GlobalTransform>().Affine;
             for (var layer = 0; layer < shadowConfig.CascadeCount; layer++) {
                 var matrix = CascadeSplitting.ComputeCascadeViewProj(transform, parameters.VerticalFovRadians, (float)_width / _height,

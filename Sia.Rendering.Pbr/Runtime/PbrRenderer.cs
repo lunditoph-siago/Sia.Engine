@@ -217,6 +217,7 @@ public sealed partial class PbrRenderer :
     {
         var initializationStart = Stopwatch.GetTimestamp();
         if (stream is null && raster is null) throw new ArgumentNullException(nameof(stream));
+        var sceneIdentity = stream?.Identity ?? raster!.TransportIdentity;
         Settings = settings ?? new();
         Settings.AutoExposure?.Validate();
         if (Settings.DisplayTransform is { } display
@@ -244,8 +245,7 @@ public sealed partial class PbrRenderer :
         if (Settings.DynamicSceneGi) {
             if (Settings.TraceScene is not { } traceScene)
                 throw new ArgumentException("Dynamic scene GI requires explicitly acquired independent Mesh BVHs.", nameof(settings));
-            var identity = stream?.Identity ?? raster!.TransportIdentity;
-            if (!traceScene.TransportIdentity.Span.SequenceEqual(identity.Span))
+            if (!traceScene.TransportIdentity.Span.SequenceEqual(sceneIdentity.Span))
                 throw new ArgumentException("Trace input differs from authored render geometry/materials/instances.", nameof(settings));
         }
         if (Settings.GpuTiming && !WebGpuCapabilities.Read(frame.Device.GetWgpu<WGPUDevice>()).TimestampQueries)
@@ -254,7 +254,7 @@ public sealed partial class PbrRenderer :
         if (outputFormat is not (WGPUTextureFormat.RGBA8Unorm or WGPUTextureFormat.RGBA8UnormSrgb or WGPUTextureFormat.BGRA8Unorm or WGPUTextureFormat.BGRA8UnormSrgb))
             throw new ArgumentException("PBR output currently requires an SDR RGBA/BGRA surface.", nameof(outputFormat));
         var captures = PbrReflectionCaptureGpu.Validate(Settings.ReflectionCaptures.Span,
-            (stream?.Identity ?? raster!.TransportIdentity).Span,
+            sceneIdentity.Span,
             Settings.BakedEnvironment, Settings.ReflectionCaptureBytes);
         if (captures.Length != 0) {
             _staticInstanceIds = [];
@@ -326,13 +326,12 @@ public sealed partial class PbrRenderer :
                 var asset = Settings.BakedProbes ?? (Settings.BakedEnvironment is { } source
                     ? PbrSceneTransport.CreateVolume(tracing!, Settings.ProbeDimensions, source.Coefficients.Span, Settings.ProbeBounds)
                     : PbrSceneTransport.CreateVolume(tracing!, Settings.ProbeDimensions, new ProceduralSky(), Settings.ProbeBounds));
-                var identity = (tracing?.Identity ?? raster?.TransportIdentity ?? stream!.Identity).ToArray();
-                if (!asset.SceneIdentity.Span.SequenceEqual(identity))
+                if (!asset.SceneIdentity.Span.SequenceEqual(sceneIdentity.Span))
                     throw new ArgumentException("Baked probes belong to different scene geometry/materials.", nameof(settings));
                 if (Settings.DynamicSceneGi && (Settings.ProbeUpdates == 0 || Settings.ProbeUpdates > asset.Count || Settings.ProbeSamples is < 16 or > 1024))
                     throw new ArgumentOutOfRangeException(nameof(settings), "Invalid dynamic probe update budget.");
                 Probes = new(frame, asset, tracing, Settings.SceneGiBytes, reference,
-                    Settings.BakedEnvironment is null ? null : Environment,
+                    Settings.DynamicSceneGi && Settings.BakedEnvironment is not null ? Environment : null,
                     Settings.DynamicSceneGi && Settings.Lightmaps?.Set.BakeSettings.Environment is not null ? Environment : null);
             }
             // Commit the lightmap owner last: stopping it registers asynchronous
@@ -589,9 +588,9 @@ public sealed partial class PbrRenderer :
         while (_views.Count != 0)
             _views[^1].Dispose();
         _retirements.Collect();
-        Environment?.Dispose();
-        Captures?.Dispose();
         Probes?.Dispose();
+        Captures?.Dispose();
+        Environment?.Dispose();
         Lightmaps?.Dispose();
         Scene?.Dispose();
         Materials?.Dispose();
