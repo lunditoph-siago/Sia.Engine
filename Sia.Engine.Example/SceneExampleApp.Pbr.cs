@@ -11,38 +11,37 @@ namespace Sia.Engine.Example;
 
 internal sealed partial class SceneExampleApp
 {
-    private const float BunnyPixelError = .125f;
-    private Aabb _bunnyBounds;
-    private Aabb _bunnySceneBounds;
-    private readonly VisibilityDebugMode _bunnyDebugMode;
-    private float _bunnyDistance;
-    private float _bunnyTourPhase;
-    private bool _bunnyTour;
+    private const float PbrPixelError = .125f;
+    private Aabb _inspectionBounds;
+    private Aabb _inspectionSceneBounds;
+    private float _inspectionDistance;
+    private float _inspectionTourPhase;
+    private bool _inspectionTour;
 #if !BROWSER
-    private uint _bunnyKeys;
+    private uint _inspectionKeys;
 #endif
-    private (int Distance, bool Touring, VisibilityDebugMode Mode, uint Triangles)? _bunnyStatus;
+    private (int Distance, bool Touring, VisibilityDebugMode Mode, uint Triangles)? _inspectionStatus;
 
-    private void InitializeBunnyRendering()
+    private void InitializePbrRendering()
     {
-        PrepareBunnyBounds();
+        PrepareInspectionBounds();
         InitializeMaterialRendering();
         _renderPipeline = new RenderFeaturePipelineBuilder<RenderFrameContext>().Add(_sceneRenderer!).Build();
-        Console.WriteLine($"Bunny: {_materialInstanceCount} section instances; {_options.Quality}; pre-cooked selected geometry.");
+        Console.WriteLine($"PBR: {_materialInstanceCount} section instances; {_options.Quality}; pre-cooked selected geometry.");
     }
 
-    private void PrepareBunnyBounds()
+    private void PrepareInspectionBounds()
     {
-        _bunnyBounds = new(new float3(float.PositiveInfinity), new float3(float.NegativeInfinity));
-        void Include(Aabb bounds) => _bunnyBounds = new(math.min(_bunnyBounds.Min, bounds.Min), math.max(_bunnyBounds.Max, bounds.Max));
+        _inspectionBounds = new(new float3(float.PositiveInfinity), new float3(float.NegativeInfinity));
+        void Include(Aabb bounds) => _inspectionBounds = new(math.min(_inspectionBounds.Min, bounds.Min), math.max(_inspectionBounds.Max, bounds.Max));
         if (_rasterScene is { } raster) {
             foreach (var geometry in raster.Geometry.Span) Include(geometry.Bounds);
         }
         else if (_materialStream is { } scene) {
             Include(scene.GeometryBounds);
         }
-        else throw new InvalidOperationException("Bunny requires an acquired Raster or Virtual scene.");
-        _bunnySceneBounds = _materialBounds;
+        else throw new InvalidOperationException("PBR requires an acquired Raster or Virtual scene.");
+        _inspectionSceneBounds = _materialBounds;
     }
 
     private unsafe void InitializeInspectionControls()
@@ -50,7 +49,7 @@ internal sealed partial class SceneExampleApp
 #if !BROWSER
         GlfwUnsafe.SetKeyCallback((WindowHandle*)_window.Handle, (_, key, _, action, _) => {
             if (action == InputAction.Press) {
-                _bunnyKeys |= key switch {
+                _inspectionKeys |= key switch {
                     Key.Space => 1u,
                     Key.M => 2u,
                     Key.R => 4u,
@@ -66,87 +65,84 @@ internal sealed partial class SceneExampleApp
 #endif
     }
 
-    private void UpdateBunnyInspection(float deltaTime)
+    private void UpdateInspection(float deltaTime)
     {
 #if BROWSER
         var pressed = (uint)_browserCommands;
         if (_authoredCamera is null && (pressed & 256) != 0) {
             var distance = _browserDistance;
             if (double.IsFinite(distance)) {
-                _bunnyDistance = (float)System.Math.Clamp(distance, 0, 1);
-                _bunnyTour = false;
+                _inspectionDistance = (float)System.Math.Clamp(distance, 0, 1);
+                _inspectionTour = false;
             }
         }
 #else
         bool Down(Key key) => Glfw.GetKey(_window, key) != InputAction.Release;
-        var pressed = _bunnyKeys;
-        _bunnyKeys = 0;
+        var pressed = _inspectionKeys;
+        _inspectionKeys = 0;
 #endif
-        if (_authoredCamera is not null) {
-            if ((pressed & 2) != 0) {
-                _sceneRenderer!.DebugMode = _sceneRenderer.DebugMode == VisibilityDebugMode.Triangles
-                    ? VisibilityDebugMode.Shaded : VisibilityDebugMode.Triangles;
-            }
-            PublishBunnyStatus();
-            return;
-        }
-        if ((pressed & 1) != 0) {
-            _bunnyTour = !_bunnyTour;
-            _bunnyTourPhase = MathF.Acos(1 - 2 * _bunnyDistance);
-        }
         if ((pressed & 2) != 0) {
             _sceneRenderer!.DebugMode = _sceneRenderer.DebugMode == VisibilityDebugMode.Triangles
                 ? VisibilityDebugMode.Shaded : VisibilityDebugMode.Triangles;
         }
+        if (_authoredCamera is not null) {
+            PublishInspectionStatus();
+            return;
+        }
+        if ((pressed & 1) != 0) {
+            _inspectionTour = !_inspectionTour;
+            _inspectionTourPhase = MathF.Acos(1 - 2 * _inspectionDistance);
+        }
         if ((pressed & 4) != 0) {
-            _bunnyDistance = 0;
-            _bunnyTour = false;
+            _inspectionDistance = 0;
+            _inspectionTour = false;
         }
 #if !BROWSER
         {
             var direction = (Down(Key.S) || Down(Key.Down) ? 1 : 0) - (Down(Key.W) || Down(Key.Up) ? 1 : 0);
             var step = ((pressed & 8) != 0 ? 1 : 0) - ((pressed & 16) != 0 ? 1 : 0);
             if (direction != 0 || step != 0) {
-                _bunnyTour = false;
-                _bunnyDistance = System.Math.Clamp(_bunnyDistance + direction * deltaTime * 0.25f + step * 0.01f, 0, 1);
+                _inspectionTour = false;
+                _inspectionDistance = System.Math.Clamp(_inspectionDistance + direction * deltaTime * 0.25f + step * 0.01f, 0, 1);
             }
         }
 #endif
-        if (_bunnyTour) {
-            _bunnyTourPhase = (_bunnyTourPhase + deltaTime * (MathF.Tau / 36)) % MathF.Tau;
-            _bunnyDistance = (1 - MathF.Cos(_bunnyTourPhase)) * 0.5f;
+        if (_inspectionTour) {
+            _inspectionTourPhase = (_inspectionTourPhase + deltaTime * (MathF.Tau / 36)) % MathF.Tau;
+            _inspectionDistance = (1 - MathF.Cos(_inspectionTourPhase)) * 0.5f;
         }
-        PublishBunnyStatus();
+        PublishInspectionStatus();
     }
 
-    private void PublishBunnyStatus()
+    private void PublishInspectionStatus()
     {
         var triangles = _sceneRenderer!.FrameStatistics.Triangles;
-        var status = ((int)(_bunnyDistance * 100), _bunnyTour, _sceneRenderer!.DebugMode, triangles);
-        if (_bunnyStatus != status) {
-            _bunnyStatus = status;
+        var status = ((int)(_inspectionDistance * 100), _inspectionTour, _sceneRenderer!.DebugMode, triangles);
+        if (_inspectionStatus != status) {
+            _inspectionStatus = status;
             var scene = $"{_materialInstanceCount} instances | {_options.Quality} | {triangles:N0} triangles";
             var camera = _authoredCamera is { } source ? $"Camera {source.Id:N}"
-                : $"Near 0 -- {(int)(_bunnyDistance * 100)} -- 100 Far | {(_bunnyTour ? "Tour" : "Paused")}";
+                : $"Near 0 -- {(int)(_inspectionDistance * 100)} -- 100 Far | {(_inspectionTour ? "Tour" : "Paused")}";
             Glfw.SetTitle(_window, $"Sia.Engine - {scene} | {_sceneRenderer.DebugMode} | {camera}");
 #if BROWSER
-            _browserInspection = (_bunnyDistance, _bunnyTour, _sceneRenderer.DebugMode == VisibilityDebugMode.Triangles,
+            _browserInspection = (_inspectionDistance, _inspectionTour, _sceneRenderer.DebugMode == VisibilityDebugMode.Triangles,
                 _authoredCamera is null ? scene : $"{scene} | {camera}");
 #endif
         }
     }
 
-    private float3 BunnyEye(float aspect, float3 target)
+    private float3 InspectionEye(float aspect, float3 target)
     {
-        var half = (_bunnyBounds.Max - _bunnyBounds.Min) * 0.5f;
+        var half = (_inspectionBounds.Max - _inspectionBounds.Min) * 0.5f;
         var radius = System.Math.Max(0.001f, System.Math.Max(half.y, half.x / aspect));
         var near = half.z + radius * 1.05f / MathF.Tan(MathF.PI / 6);
-        var wallHalf = (_bunnySceneBounds.Max - _bunnySceneBounds.Min) * 0.5f;
+        var wallHalf = (_inspectionSceneBounds.Max - _inspectionSceneBounds.Min) * 0.5f;
         var far = half.z + System.Math.Max(wallHalf.y, wallHalf.x / aspect) * 1.3f / MathF.Tan(MathF.PI / 6);
-        return target + new float3(0, 0, near * MathF.Pow(far / near, _bunnyDistance));
+        return target + new float3(0, 0, near * MathF.Pow(far / near, _inspectionDistance));
     }
 
     private PbrSceneStream? _materialStream;
+    private bool _pagedRasterStreaming;
     private PbrRasterScene? _rasterScene;
     private PbrBvhScene? _traceScene;
     private int _materialInstanceCount;
@@ -169,6 +165,7 @@ internal sealed partial class SceneExampleApp
             case PbrSceneFiles.PreparedMixed mixed: {
                 var acquired = PbrSceneFiles.AcquireMixed(_renderWorld!.Entities, mixed);
                 _assetRoot = acquired.Root; _materialStream = acquired.Stream; _traceScene = acquired.Trace;
+                _pagedRasterStreaming = mixed.RasterPages.Count != 0;
                 _materialInstanceCount = acquired.Stream.SourceInstanceCount;
                 break;
             }
@@ -197,8 +194,8 @@ internal sealed partial class SceneExampleApp
         var shadows = world.AcquireAddon<ShadowAtlasConfig>();
         shadows.TileResolution = _qualitySettings.ShadowResolution;
         shadows.CascadeCount = 3;
-        shadows.MaxShadowedSpotLights = 1;
         shadows.ShadowDistance = 30;
+        shadows.DirectionalFarCascadeDistance = _options.DirectionalFarCascadeDistance;
         LightingFiles.PublishSceneLights(world, _sceneLighting, _bakedEnvironment?.Sky ?? _lightmapInput?.Set.BakeSettings.Sky);
         _sceneLighting = null;
     }
@@ -211,19 +208,29 @@ internal sealed partial class SceneExampleApp
             ExposureCompensation = _options.ExposureCompensation,
             AutoExposure = _options.AutoExposure ? new PbrAutoExposureSettings() : null,
             BakedEnvironment = _bakedEnvironment,
+            BakedProbes = _bakedProbes,
+            DisplayTransform = _displayTransform,
             ReflectionCaptures = _captureInputs ?? [],
             Lightmaps = _lightmapInput,
             TraceScene = _traceScene,
-            TargetPixelError = _options.Quality == RenderQuality.Low ? preset.TargetPixelError : BunnyPixelError,
-            ShadowTexelError = _options.Quality == RenderQuality.Low ? preset.ShadowTexelError : BunnyPixelError,
+            TargetPixelError = _options.Quality == RenderQuality.Low ? preset.TargetPixelError : PbrPixelError,
+            ShadowTexelError = _options.Quality == RenderQuality.Low ? preset.ShadowTexelError : PbrPixelError,
+            Streaming = _pagedRasterStreaming ? preset.Streaming with {
+                GpuTraversal = _options.Quality != RenderQuality.Low && preset.Streaming.GpuTraversal,
+                DecodedBytes = 32L * 1024 * 1024,
+                MaximumSelectionNodesPerView = _options.Quality == RenderQuality.Low ? 0 : preset.Streaming.MaximumSelectionNodesPerView
+            } : preset.Streaming,
         };
-        _sceneRenderer = _rasterScene is { } raster ? new PbrRenderer(in frame, raster, _surfaceFormat, settings) { DebugMode = _bunnyDebugMode }
-            : new PbrRenderer(in frame, _materialStream!, _surfaceFormat, settings) { DebugMode = _bunnyDebugMode };
+        _sceneRenderer = _rasterScene is { } raster ? new PbrRenderer(in frame, raster, _surfaceFormat, settings)
+            : new PbrRenderer(in frame, _materialStream!, _surfaceFormat, settings);
         InitializeInspectionControls();
         Console.WriteLine($"PBR workflow: {_options.Quality}; {settings.OpaquePath}; pixel error {settings.TargetPixelError}; shadow texel error {settings.ShadowTexelError}; shadow size {settings.ShadowResolution}; environment {(settings.BakedEnvironment is null ? "procedural" : "baked")}. Independent selected geometry.");
         Console.WriteLine($"Static reflection regions: {settings.ReflectionCaptures.Length}.");
         Console.WriteLine($"Live reflections: {settings.Reflections is not null}.");
-        Console.WriteLine($"Scene diffuse GI: {(settings.Lightmaps is null ? "environment/probes" : "static surface lightmaps")}; dynamic probes {settings.DynamicSceneGi}; updates {settings.ProbeUpdates}; samples {(settings.DynamicSceneGi && settings.Lightmaps is { } bake ? bake.Set.BakeSettings.Samples : settings.ProbeSamples)}; signed correction {settings.DynamicSceneGi && settings.Lightmaps is not null}. Multiple bounces and temporal reconstruction are pending.");
+        var diffuse = settings.BakedProbes is { } probes ? $"{probes.Count} baked probes"
+            : settings.DynamicSceneGi ? $"dynamic probes, {settings.ProbeUpdates} updates, {settings.Lightmaps?.Set.BakeSettings.Samples ?? (int)settings.ProbeSamples} samples"
+            : "environment";
+        Console.WriteLine($"Scene diffuse GI: {diffuse}, lightmaps {settings.Lightmaps is not null}, signed correction {settings.DynamicSceneGi && settings.Lightmaps is not null}.");
         _materialStream = null;
         _rasterScene = null;
         _traceScene = null;
@@ -243,6 +250,8 @@ internal sealed partial class SceneExampleApp
 
     private LightingFiles.Prepared? _preparedLighting;
     private IblEnvironmentAsset? _bakedEnvironment;
+    private DiffuseProbeAsset? _bakedProbes;
+    private DisplayTransformData? _displayTransform;
     private LightmapFiles.Prepared? _preparedLightmaps;
     private PbrLightmapInput? _lightmapInput;
     private ReflectionCaptureFiles.Prepared[]? _preparedCaptures;
@@ -270,10 +279,15 @@ internal sealed partial class SceneExampleApp
     private void AcquireLightingAssets()
     {
         if (_preparedLighting is not { } prepared) return;
-        if (prepared.Environment is null) { _preparedLighting = null; return; }
-        if (!_assetRoot.IsValid) _assetRoot = RenderAssetUse.Create(_renderWorld!.Entities);
-        var acquired = LightingFiles.Acquire(_renderWorld!.Entities, prepared, _assetRoot);
+        var world = _renderWorld!.Entities;
+        var identity = _materialStream?.Identity ?? _rasterScene?.TransportIdentity
+            ?? throw new InvalidOperationException("Lighting requires an acquired scene.");
+        var probes = LightingFiles.AcquireBakedProbes(world, prepared, _assetRoot, identity.Span);
+        _bakedProbes = probes.IsValid ? probes.Get<DiffuseProbeResource>().Data : null;
+        var acquired = LightingFiles.Acquire(world, prepared, _assetRoot);
         _bakedEnvironment = acquired.IsValid ? acquired.Get<IblEnvironmentResource>().Data : null;
+        var display = LightingFiles.AcquireDisplayTransform(world, prepared, _assetRoot);
+        _displayTransform = display.IsValid ? display.Get<DisplayTransformResource>().Data : null;
         _preparedLighting = null;
     }
 }

@@ -5,7 +5,10 @@ namespace Sia.Engine.Rendering;
 
 public sealed class DiffuseProbeAsset
 {
+    private const int HeaderBytes = 76;
+    private const int BytesPerProbe = 9 * 4 * sizeof(float);
     public const int MaximumProbes = 4096;
+    public const int MaximumEncodedBytes = HeaderBytes + MaximumProbes * BytesPerProbe + SHA256.HashSizeInBytes;
 
     public float3 Origin { get; }
     public float3 Step { get; }
@@ -80,7 +83,7 @@ public sealed class DiffuseProbeAsset
 
     public static DiffuseProbeAsset Read(Stream source)
     {
-        var header = new byte[76];
+        var header = new byte[HeaderBytes];
         source.ReadExactly(header);
         using var r = new BinaryReader(new MemoryStream(header));
         if (!r.ReadBytes(8).AsSpan().SequenceEqual("SIAPROBE"u8))
@@ -94,9 +97,9 @@ public sealed class DiffuseProbeAsset
         var count = (ulong)dim.x * dim.y * dim.z;
         if (dim.x < 2 || dim.y < 2 || dim.z < 2 || count > MaximumProbes)
             throw new InvalidDataException("Probe asset dimensions exceed limits.");
-        var bytes = new byte[checked((int)count * 9 * 16)];
+        var bytes = new byte[checked((int)count * BytesPerProbe)];
         source.ReadExactly(bytes);
-        Span<byte> hash = stackalloc byte[32];
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
         source.ReadExactly(hash);
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         sha.AppendData(header);

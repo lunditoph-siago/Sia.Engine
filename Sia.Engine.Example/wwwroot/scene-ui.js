@@ -32,16 +32,8 @@ export function createSceneUI(actions) {
     element('scene-title').textContent = scene.title;
     const quality = element('quality-select');
     quality.hidden = !scene.quality;
-    quality.value = scene.quality ?? 'high';
+    quality.value = scene.quality ?? 'medium';
     settings.hidden = !scene.quality;
-    element('bunny-credit').hidden = scene.pipeline !== 'bunny';
-    const inspectionCamera = scene.pipeline === 'bunny' && !scene.camera;
-    element('inspection-distance-row').hidden = !inspectionCamera;
-    tour.hidden = !inspectionCamera;
-    element('inspection-reset').hidden = !inspectionCamera;
-    element('inspection-help').textContent = scene.camera
-      ? 'This scene uses the selected camera. Use the shading control to inspect triangles.'
-      : 'Drag the distance slider to move closer or farther. Use the controls above to pause the tour, reset the view or change shading.';
     element('loading-note').textContent = 'Preparing the scene for your device.';
     for (const link of document.querySelectorAll('nav a')) {
       if (new URL(link.href).searchParams.get('pipeline') === scene.pipeline) link.setAttribute('aria-current', 'page');
@@ -94,6 +86,13 @@ export function createSceneUI(actions) {
 
   function setInspectionStatus(value, flags, description) {
     if (phase === 'failed' || phase === 'stopped') return;
+    const authoredCamera = (flags & 4) !== 0;
+    element('inspection-distance-row').hidden = authoredCamera;
+    tour.hidden = authoredCamera;
+    element('inspection-reset').hidden = authoredCamera;
+    element('inspection-help').textContent = authoredCamera
+      ? 'This scene uses the selected camera. Use the shading control to inspect triangles.'
+      : 'Drag the distance slider to move closer or farther. Use the controls above to pause the tour, reset the view or change shading.';
     element('inspection-status').textContent = description;
     distance.value = Math.round(value * 1000);
     tour.textContent = (flags & 1) !== 0 ? 'Pause tour' : 'Resume tour';

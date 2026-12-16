@@ -9,15 +9,6 @@ internal sealed partial class SceneExampleApp
 {
     private readonly PbrSceneCamera? _authoredCamera;
 
-    private static PbrSceneCamera? SelectAuthoredCamera(Guid? id, PbrSceneData? scene)
-    {
-        if (id is null) return null;
-        if (scene is not null)
-            foreach (var camera in scene.Cameras)
-                if (camera.Id == id.Value) return camera;
-        throw new ArgumentException("The selected camera UUID is absent from the scene.", nameof(id));
-    }
-
     private bool ApplyAuthoredCamera()
     {
         if (_authoredCamera is not { } source) return false;

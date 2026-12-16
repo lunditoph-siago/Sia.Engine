@@ -53,6 +53,7 @@ internal sealed partial class SceneExampleApp
             UpdateScene(deltaTime);
             RenderFrame();
             Wgpu.ProcessEvents(_instance);
+            ThrowGpuError();
         }
         return !Glfw.ShouldClose(_window);
     }
@@ -122,7 +123,10 @@ internal sealed partial class SceneExampleApp
         // Never await a deputy import inside the UI frame callback. Keep the
         // latest status while an earlier update is still in flight.
         _browserPublish = Program.BrowserOwner.RunImportsAsync(() => {
-            if (inspection is { } state) { PublishFrame(state.Distance, (state.Touring ? 1 : 0) | (state.Triangles ? 2 : 0), state.Description); }
+            if (inspection is { } state) {
+                var flags = (state.Touring ? 1 : 0) | (state.Triangles ? 2 : 0) | (_authoredCamera is null ? 0 : 4);
+                PublishFrame(state.Distance, flags, state.Description);
+            }
         });
     }
 
@@ -190,12 +194,14 @@ internal sealed partial class SceneExampleApp
         required.MaxComputeInvocationsPerWorkgroup = workgroupSize;
         var descriptor = CreateDeviceDescriptor();
         descriptor.RequiredLimits = &required;
-        var blockFeature = WGPUFeatureName.TextureCompressionBC;
-        if (RequiresBlockTextures()) {
-            descriptor.RequiredFeatureCount = 1;
-            descriptor.RequiredFeatures = &blockFeature;
+        var requiredFeatures = GetRequiredDeviceFeatures();
+        fixed (WGPUFeatureName* features = requiredFeatures) {
+            descriptor.RequiredFeatureCount = (nuint)requiredFeatures.Length;
+            descriptor.RequiredFeatures = features;
+            // The wrapper submits the descriptor synchronously before returning
+            // its Task; no pinned pointer escapes into an async state machine.
+            return Wgpu.RequestDeviceAsync(_adapter, descriptor);
         }
-        return Wgpu.RequestDeviceAsync(_adapter, descriptor);
     }
 }
 #endif

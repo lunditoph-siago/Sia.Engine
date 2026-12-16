@@ -32,7 +32,7 @@ internal sealed unsafe partial class SceneExampleApp
 
     private void InitializeScene()
     {
-        if (_pipeline == ScenePipeline.Bunny) {
+        if (_pipeline == ScenePipeline.Pbr) {
             _qualitySettings = PbrRendererSettings.ForQuality(_options.Quality).Resolve(WebGpuCapabilities.Read(_device));
             Console.WriteLine($"Render quality: {_options.Quality}; shadow resolution {_qualitySettings.ShadowResolution}.");
         }
@@ -58,15 +58,15 @@ internal sealed unsafe partial class SceneExampleApp
             .Add<CameraSystem>()
             .CreateStage(_sceneWorld);
 
-        if (_pipeline == ScenePipeline.Bunny) {
+        if (_pipeline == ScenePipeline.Pbr) {
             AcquireReferenceScene();
             AcquireLightingAssets();
             AcquireCaptureAssets();
         }
         BuildScene();
 
-        if (_pipeline == ScenePipeline.Bunny) {
-            InitializeBunnyRendering();
+        if (_pipeline == ScenePipeline.Pbr) {
+            InitializePbrRendering();
             return;
         }
 
@@ -93,7 +93,7 @@ internal sealed unsafe partial class SceneExampleApp
             GlobalTransform.Identity,
             new Node<SceneGraph>(null),
             CameraMatrices.Identity));
-        if (_pipeline == ScenePipeline.Bunny) { BuildMaterialScene(); return; }
+        if (_pipeline == ScenePipeline.Pbr) { BuildMaterialScene(); return; }
 
         var groundMesh = ProceduralMesh.Plane(width: 20.0f, depth: 20.0f);
         var groundMeshAsset = CreateRasterMesh(groundMesh);
@@ -149,17 +149,17 @@ internal sealed unsafe partial class SceneExampleApp
 
     private void UpdateScene(float deltaTime)
     {
-        if (_pipeline == ScenePipeline.Bunny) UpdateBunnyInspection(deltaTime);
+        if (_pipeline == ScenePipeline.Pbr) UpdateInspection(deltaTime);
         if (ApplyAuthoredCamera()) {
             _sceneStage!.Tick();
             return;
         }
         var eye = new float3(0, _orbitHeight, _orbitRadius);
         var target = float3.zero;
-        if (_pipeline == ScenePipeline.Bunny) {
-            target = (_bunnyBounds.Min + _bunnyBounds.Max) * 0.5f;
+        if (_pipeline == ScenePipeline.Pbr) {
+            target = (_inspectionBounds.Min + _inspectionBounds.Max) * 0.5f;
             var aspect = (float)_framebufferWidth / System.Math.Max(1, _framebufferHeight);
-            eye = BunnyEye(aspect, target);
+            eye = InspectionEye(aspect, target);
         }
         var rotation = quaternion.LookRotation(math.normalize(eye - target), new float3(0, 1, 0));
 
@@ -193,6 +193,8 @@ internal sealed unsafe partial class SceneExampleApp
         _sceneLighting = null;
         _preparedLighting = null;
         _bakedEnvironment = null;
+        _bakedProbes = null;
+        _displayTransform = null;
         _preparedLightmaps = null;
         _lightmapInput = null;
         _materialStream = null;

@@ -35,6 +35,13 @@ public readonly record struct PbrSceneCamera(Guid Id, float3 Position, quaternio
 
 public sealed partial class PbrSceneData
 {
+    public PbrSceneCamera GetCamera(Guid id)
+    {
+        foreach (var camera in Cameras)
+            if (camera.Id == id) return camera;
+        throw new ArgumentException($"The scene has no camera with ID {id}.", nameof(id));
+    }
+
     private static void ValidateCameras(ReadOnlySpan<PbrSceneCamera> cameras)
     {
         if (cameras.IsEmpty) return;

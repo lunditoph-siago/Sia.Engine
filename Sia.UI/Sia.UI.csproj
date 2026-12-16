@@ -9,9 +9,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Sia.Graphics" Version="0.0.25" />
-    <PackageReference Include="Sia.RenderGraph" Version="0.0.25" />
-    <PackageReference Include="Sia.WebGPU" Version="0.0.25" />
+    <PackageReference Include="Sia.Graphics" Version="0.0.26" />
+    <PackageReference Include="Sia.RenderGraph" Version="0.0.26" />
+    <PackageReference Include="Sia.WebGPU" Version="0.0.26" />
   </ItemGroup>
 
   <ItemGroup>
